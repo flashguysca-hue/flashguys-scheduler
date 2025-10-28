@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>FlashGuys Weekly Scheduler</title>
+  <!-- React & Babel (CDN) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#f8fafc;--card:#fff;--muted:#6b7280;--text:#0f172a;--brand:#f97316;--border:#e5e7eb;}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+    .container{max-width:1100px;margin:0 auto;padding:16px}
+    .header{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--border);z-index:10}
+    .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .between{justify-content:space-between}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+    .btn{border:1px solid var(--border);background:#fff;border-radius:12px;padding:8px 12px;font-size:14px;cursor:pointer}
+    .btn:hover{background:#f9fafb}
+    .btn--primary{background:var(--brand);border-color:var(--brand);color:#fff}
+    .btn--primary:hover{background:#ea680e}
+    .pill{display:inline-flex;align-items:center;border-radius:999px;padding:6px 10px;font-size:12px}
+    .pill.gray{background:#f3f4f6;color:#374151}
+    .pill.blue{background:#eff6ff;color:#1d4ed8}
+    .pill.indigo{background:#eef2ff;color:#4338ca}
+    .pill.emerald{background:#ecfdf5;color:#065f46}
+    .pill.rose{background:#ffe4e6;color:#9f1239}
+    .input{border:1px solid var(--border);border-radius:12px;padding:8px 10px;font-size:14px;background:#fff}
+    table{width:100%;border-collapse:separate;border-spacing:0;min-width:760px}
+    th, td{padding:10px 12px;text-align:left;border-top:1px solid var(--border)}
+    thead th{background:#f8fafc;color:#475569;border-top:none;font-size:12px}
+    .toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 12px;border-radius:12px;box-shadow:0 8px 20px rgba(0,0,0,.18);font-size:14px}
+    .avatar{height:28px;width:28px;border-radius:999px;background:#fff4ec;border:1px solid #ffd7bf;display:grid;place-items:center;color:#d35400;font-weight:600;font-size:12px}
+    .summ{border:1px solid var(--border);border-radius:12px;padding:8px 10px;background:#fff;font-size:12px}
+    .muted{color:var(--muted);font-size:12px}
+    .title{font-size:16px;font-weight:600}
+    .subtitle{font-size:12px;color:#muted}
+    .select{border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:#fff;font-size:14px;width:100%}
+    .grid{display:grid;gap:12px}
+    @media (min-width:900px){.grid-2{grid-template-columns:1fr 1fr}}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo, useEffect } = React;
+
+    const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+    const SHIFT_OPTIONS = ["Morning","Afternoon","Full","Off"];
+
+    const DEFAULT_TEAM = [
+      "Elaine Oliveira","Marcelo Oliveira","Rafael Souza","Maria Monica","Valeria Zamboni",
+      "Carlos Eduardo","Daniel Leite","Fabiana da Silva","Fernanda Aparecida","Jose Goncalves",
+      "Victor Rosa","Marica Rocha","Rosa Lima","Bruna","Marcia Rocha","Eduardo","Marcia Valim",
+      "ANARIA","Zeca","Camila Cassola","Fabi","Marcos Nascimento","Marylin Bruna","Fabio Lima",
+      "Rose","Marcos","Victor","Camila","Monica","Rafael"
+    ];
+
+    const KEY = "fgc_scheduler_v1";
+    const fmt = (d)=> d.toLocaleDateString(undefined,{month:"short",day:"numeric"});
+    const startOfWeek = (date,weekStartsOn=1)=>{
+      const d=new Date(date); const diff=(d.getDay()+7-weekStartsOn)%7;
+      d.setDate(d.getDate()-diff); d.setHours(0,0,0,0); return d;
+    };
+    const nextMondayFrom = (today=new Date())=>{
+      const d=new Date(today); const day=d.getDay(); const offset=(8-day)%7||7;
+      d.setDate(d.getDate()+offset); return startOfWeek(d,1);
+    };
+    const loadAll = ()=>{ try{return JSON.parse(localStorage.getItem(KEY)||"{}")}catch{return {}} };
+    const saveAll = (data)=> localStorage.setItem(KEY, JSON.stringify(data));
+    const weekKey = (weekStart)=> "w_"+new Date(weekStart).toISOString().slice(0,10);
+    const recordKey = (employee)=> "e_"+employee;
+
+    function App(){
+      const url = new URL(window.location.href);
+      const employeeParam = (url.searchParams.get("employee")||"").trim();
+      const [isAdmin,setIsAdmin]=useState(url.searchParams.get("admin")==="1");
+      const [team,setTeam]=useState(DEFAULT_TEAM);
+      const [weekStart,setWeekStart]=useState(nextMondayFrom());
+      const [employeeName,setEmployeeName]=useState(employeeParam);
+      const [submission,setSubmission]=useState({});
+      const [toast,setToast]=useState("");
+
+      const dates = useMemo(()=>Array.from({length:7},(_,i)=>{const d=new Date(weekStart); d.setDate(d.getDate()+i); return d;}),[weekStart]);
+      const weekLabel = fmt(dates[0]) + " – " + fmt(dates[6]);
+
+      useEffect(()=>{
+        if(!employeeName) return;
+        const data=loadAll(); const wk=weekKey(weekStart); const rk=recordKey(employeeName);
+        const rec=data?.[wk]?.[rk];
+        if(rec?.days){ const restore={}; rec.days.forEach((v,i)=>restore[i]=v); setSubmission(restore); }
+        else setSubmission({});
+      },[employeeName,weekStart]);
+
+      const allDataForWeek = useMemo(()=>{
+        const data = loadAll(); const wk=weekKey(weekStart); const block=data?.[wk]||{};
+        return team.map(name=>{ const rk=recordKey(name); const rec=block[rk]; const days=rec?.days||Array(7).fill(""); return {name,days}; });
+      },[team,weekStart]);
+
+      const dailyCounts = useMemo(()=>{
+        const counts = Array.from({length:7},()=>({Morning:0,Afternoon:0,Full:0,Off:0,Blank:0}));
+        allDataForWeek.forEach(row=> row.days.forEach((v,i)=>{
+          if(!v) counts[i].Blank++;
+          else if(counts[i][v]!==undefined) counts[i][v]++;
+        }));
+        return counts;
+      },[allDataForWeek]);
+
+      function submitEmployee(){
+        const days = Array(7).fill("Off").map((_,i)=> submission[i]||"Off");
+        if(!employeeName){ setToast("Please enter your name before submitting."); return; }
+        const data=loadAll(); const wk=weekKey(weekStart); const rk=recordKey(employeeName);
+        data[wk]=data[wk]||{}; data[wk][rk]={ name:employeeName, weekStartISO:weekStart.toISOString(), days, ts:Date.now() };
+        saveAll(data);
+        setToast("Saved! Your schedule for the week is submitted.");
+        setTimeout(()=>setToast(""),2500);
+      }
+
+      function exportCSV(){
+        const rows = [["Employee",...dates.map((d,i)=> `${DAYS[i]} ${fmt(d)}`)]];
+        allDataForWeek.forEach(r=> rows.push([r.name, ...r.days.map(x=>x||"")]));
+        const csv = rows.map(r=> r.map(c=> `"${String(c).replaceAll('"','""')}"`).join(",")).join("\n");
+        const blob = new Blob([csv], {type:"text/csv;charset=utf-8;"});
+        const url = URL.createObjectURL(blob); const a=document.createElement("a");
+        a.href=url; a.download=`FlashGuys_Week_${dates[0].toISOString().slice(0,10)}.csv`; a.click(); URL.revokeObjectURL(url);
+      }
+
+      function copyLink(name){
+        const base = window.location.origin + window.location.pathname;
+        const link = `${base}?employee=${encodeURIComponent(name)}`;
+        navigator.clipboard.writeText(link);
+        setToast(`Link for ${name} copied`);
+        setTimeout(()=>setToast(""),2000);
+      }
+
+      function setAll(value){
+        const next={}; for(let i=0;i<7;i++) next[i]=value; setSubmission(next);
+      }
+
+      return (
+        <div>
+          <div className="header">
+            <div className="container row between" style={{padding:"12px 16px"}}>
+              <div className="row" style={{gap:"10px"}}>
+                <div className="avatar">FG</div>
+                <div>
+                  <div className="title">FlashGuys Weekly Scheduler</div>
+                  <div className="subtitle">Select your availability or view the team overview.</div>
+                </div>
+              </div>
+              <div>
+                <button className="btn" onClick={()=>setIsAdmin(v=>!v)}>{isAdmin?"Hide Admin":"Admin"}</button>
+              </div>
+            </div>
+          </div>
+
+          <div className="container" style={{paddingTop: "12px"}}>
+            <div className="row between" style={{marginBottom:"12px"}}>
+              <div className="row">
+                <div className="summ">{weekLabel}</div>
+                <button className="btn" onClick={()=>setWeekStart(d=>{const n=new Date(d); n.setDate(n.getDate()-7); return n;})}>Prev</button>
+                <button className="btn" onClick={()=>setWeekStart(nextMondayFrom())}>Next Monday</button>
+                <button className="btn" onClick={()=>setWeekStart(startOfWeek(new Date(),1))}>This Week</button>
+              </div>
+
+              {!isAdmin ? (
+                <div className="row">
+                  <input className="input" placeholder="Your full name" value={employeeName} onChange={e=>setEmployeeName(e.target.value)} />
+                  {employeeName && <span className="pill emerald">Linked as {employeeName}</span>}
+                </div>
+              ) : (
+                <div className="row">
+                  <button className="btn" onClick={exportCSV}>Export CSV</button>
+                </div>
+              )}
+            </div>
+
+            {!isAdmin ? (
+              <EmployeeForm
+                dates={dates}
+                submission={submission}
+                setSubmission={setSubmission}
+                onSetAll={setAll}
+                onSubmit={submitEmployee}
+              />
+            ) : (
+              <AdminOverview
+                dates={dates}
+                data={allDataForWeek}
+                dailyCounts={dailyCounts}
+                team={team}
+                setTeam={setTeam}
+                onCopyLink={copyLink}
+              />
+            )}
+          </div>
+
+          {toast && <div className="toast">{toast}</div>}
+        </div>
+      );
+    }
+
+    function EmployeeForm({ dates, submission, setSubmission, onSetAll, onSubmit }){
+      return (
+        <div className="card" style={{padding:"12px"}}>
+          <div className="row between">
+            <div className="title" style={{fontSize:"14px"}}>Your Availability</div>
+            <div className="row">
+              <button className="btn" onClick={()=>onSetAll("Full")}>All Full</button>
+              <button className="btn" onClick={()=>onSetAll("Morning")}>All Morning</button>
+              <button className="btn" onClick={()=>onSetAll("Afternoon")}>All Afternoon</button>
+              <button className="btn" onClick={()=>onSetAll("Off")}>All Off</button>
+            </div>
+          </div>
+
+          <div style="overflow-x:auto;margin-top:8px;">
+            <table>
+              <thead>
+                <tr>
+                  {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((d,i)=>(
+                    <th key={d}>{d} <span className="muted">{fmt(dates[i])}</span></th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  {dates.map((_,i)=>(
+                    <td key={i}>
+                      <select className="select" value={submission[i]||"Off"} onChange={e=>setSubmission(s=>({...s,[i]:e.target.value}))}>
+                        {["Morning","Afternoon","Full","Off"].map(o=>(<option key={o} value={o}>{o}</option>))}
+                      </select>
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="row between" style={{marginTop:"10px"}}>
+            <div className="muted">Tip: use quick buttons, then adjust specific days.</div>
+            <button className="btn btn--primary" onClick={onSubmit}>Submit Week</button>
+          </div>
+        </div>
+      );
+    }
+
+    function AdminOverview({ dates, data, dailyCounts, team, setTeam, onCopyLink }){
+      const [filter,setFilter]=React.useState("all");
+      const [search,setSearch]=React.useState("");
+      const [showBlankOnly,setShowBlankOnly]=React.useState(false);
+
+      const filtered = React.useMemo(()=>{
+        return data.filter(row=>{
+          if(search && !row.name.toLowerCase().includes(search.toLowerCase())) return false;
+          if(showBlankOnly && row.days.every(d=>!!d)) return false;
+          if(filter==="all") return true;
+          return row.days.some(d=>d===filter);
+        });
+      },[data,filter,search,showBlankOnly]);
+
+      function addMember(name){
+        name = (name||"").trim();
+        if(!name) return;
+        if(team.includes(name)) return;
+        setTeam([...team, name]);
+      }
+      function removeMember(name){ setTeam(team.filter(n=> n!==name)); }
+
+      const pillClass = (v)=> v==="Full"?"pill emerald":v==="Morning"?"pill blue":v==="Afternoon"?"pill indigo":v==="Off"?"pill rose":"pill gray";
+
+      return (
+        <div className="grid" style={{gap:"16px"}}>
+          <div className="card" style={{padding:"12px"}}>
+            <div className="row between" style={{alignItems:"flex-start"}}>
+              <div className="row" style={{flexWrap:"wrap"}}>
+                {dates.map((d,i)=>(
+                  <div key={i} className="summ" style={{marginRight:"8px"}}>
+                    <div style={{fontWeight:600,fontSize:"12px"}}>{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][i]} <span className="muted">{fmt(d)}</span></div>
+                    <div className="row" style={{gap:"6px",marginTop:"6px",flexWrap:"wrap"}}>
+                      <span className="pill emerald">Full: {dailyCounts[i].Full}</span>
+                      <span className="pill blue">Morning: {dailyCounts[i].Morning}</span>
+                      <span className="pill indigo">Afternoon: {dailyCounts[i].Afternoon}</span>
+                      <span className="pill rose">Off: {dailyCounts[i].Off}</span>
+                      <span className="pill gray">Blank: {dailyCounts[i].Blank}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="row">
+                <input className="input" placeholder="Search name..." value={search} onChange={e=>setSearch(e.target.value)}/>
+                <select className="input" value={filter} onChange={e=>setFilter(e.target.value)}>
+                  <option value="all">Filter: All</option>
+                  <option value="Full">Full day</option>
+                  <option value="Morning">Morning</option>
+                  <option value="Afternoon">Afternoon</option>
+                  <option value="Off">Off</option>
+                </select>
+                <label className="row" style={{gap:"6px",fontSize:"14px"}}>
+                  <input type="checkbox" checked={showBlankOnly} onChange={e=>setShowBlankOnly(e.target.checked)}/> Missing only
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div className="card" style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((d,i)=>(<th key={i}>{d} <span className="muted">{fmt(dates[i])}</span></th>))}
+                  <th>Link</th>
+                  <th>Remove</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(row=>(
+                  <tr key={row.name}>
+                    <td>
+                      <div className="row">
+                        <div className="avatar">{row.name.split(" ").map(w=>w[0]).slice(0,2).join("")}</div>
+                        <div style={{fontWeight:600}}>{row.name}</div>
+                      </div>
+                    </td>
+                    {row.days.map((v,i)=>(
+                      <td key={i}><span className={pillClass(v)}>{v||"—"}</span></td>
+                    ))}
+                    <td><button className="btn" onClick={()=>onCopyLink(row.name)}>Copy link</button></td>
+                    <td><button className="btn" style={{color:"#b91c1c"}} onClick={()=>setTeam(team.filter(n=>n!==row.name))}>Remove</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card" style={{padding:"12px"}}>
+            <div className="title" style={{fontSize:"14px",marginBottom:"8px"}}>Add Team Member</div>
+            <AddMember onAdd={addMember}/>
+            <div className="muted" style={{marginTop:"6px"}}>Tip: copy each person’s link and send it every Thursday.</div>
+          </div>
+        </div>
+      );
+    }
+
+    function AddMember({ onAdd }){
+      const [name,setName]=React.useState("");
+      return (
+        <div className="row">
+          <input className="input" placeholder="Full name" value={name} onChange={e=>setName(e.target.value)}/>
+          <button className="btn" onClick={()=>{onAdd(name); setName("");}}>Add</button>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+  </script>
+</body>
+</html>
